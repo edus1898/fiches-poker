@@ -1,0 +1,1 @@
+if('serviceWorker' in navigator) {window.addEventListener('load', () => {navigator.serviceWorker.register('/fiches-poker/sw.js', { scope: '/fiches-poker/' })})}

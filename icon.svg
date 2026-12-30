@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="35%" r="70%">
+      <stop offset="0%" stop-color="#145342" />
+      <stop offset="60%" stop-color="#0B2A22" />
+      <stop offset="100%" stop-color="#090D0C" />
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F7DC94" />
+      <stop offset="50%" stop-color="#E8BE67" />
+      <stop offset="100%" stop-color="#B88B32" />
+    </linearGradient>
+    <radialGradient id="chipFace" cx="50%" cy="40%" r="60%">
+      <stop offset="0%" stop-color="#14231F" />
+      <stop offset="100%" stop-color="#09100E" />
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <!-- Outer chip ring -->
+  <circle cx="256" cy="256" r="184" fill="url(#gold)" />
+  <!-- 8 casino edge stripes -->
+  <g fill="#0D3B2E">
+    <rect x="236" y="72" width="40" height="42" rx="6" transform="rotate(0 256 256)" />
+    <rect x="236" y="72" width="40" height="42" rx="6" transform="rotate(45 256 256)" />
+    <rect x="236" y="72" width="40" height="42" rx="6" transform="rotate(90 256 256)" />
+    <rect x="236" y="72" width="40" height="42" rx="6" transform="rotate(135 256 256)" />
+    <rect x="236" y="72" width="40" height="42" rx="6" transform="rotate(180 256 256)" />
+    <rect x="236" y="72" width="40" height="42" rx="6" transform="rotate(225 256 256)" />
+    <rect x="236" y="72" width="40" height="42" rx="6" transform="rotate(270 256 256)" />
+    <rect x="236" y="72" width="40" height="42" rx="6" transform="rotate(315 256 256)" />
+  </g>
+  <!-- Inner dark medallion -->
+  <circle cx="256" cy="256" r="138" fill="url(#chipFace)" stroke="url(#gold)" stroke-width="5" />
+  <circle cx="256" cy="256" r="120" fill="none" stroke="rgba(232,190,103,0.35)" stroke-width="2" stroke-dasharray="6 8" />
+  <!-- Elegant Spade glyph -->
+  <path
+    d="M256 164 C256 164 188 228 188 272 C188 302 212 318 234 318 C245 318 252 312 256 306 C260 312 267 318 278 318 C300 318 324 302 324 272 C324 228 256 164 256 164 Z"
+    fill="url(#gold)"
+  />
+  <path
+    d="M245 298 L226 346 L286 346 L267 298 Z"
+    fill="url(#gold)"
+  />
+</svg>
