@@ -1,0 +1,431 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Timer, Users, LayoutGrid, Coins, Trophy, Undo2, Monitor, QrCode } from 'lucide-react';
+import {
+  acquireWakeLock,
+  playBreakChime,
+  playCountdownTick,
+  playLevelUpBell,
+  playWarningBeep,
+  releaseWakeLock,
+  speakAnnouncement,
+  unlockAudio,
+  vibrate,
+} from './engine/audio';
+import { getPlayableLevelNumber, getRemainingMs } from './engine/blinds';
+import { fetchLiveState, probeLiveServer, pushLiveState, subscribeLiveEvents, type LiveServerInfo } from './engine/liveSync';
+import { usePokerStore } from './store/usePokerStore';
+import { t } from './i18n';
+import { TimerView } from './views/TimerView';
+import { PlayersView } from './views/PlayersView';
+import { TablesView } from './views/TablesView';
+import { ChipsView } from './views/ChipsView';
+import { LeagueView } from './views/LeagueView';
+import { TvDisplayView } from './views/TvDisplayView';
+import { SpectatorView } from './views/SpectatorView';
+import { StructureSheet } from './components/StructureSheet';
+import { NewMatchSheet } from './components/NewMatchSheet';
+import { QrModal } from './components/QrModal';
+import { CopyToast } from './components/ui';
+import type { LiveSyncPayload, MainTab } from './engine/types';
+
+function getUrlViewParam(): 'host' | 'tv' | 'live' {
+  if (typeof window === 'undefined') return 'host';
+  const v = new URLSearchParams(window.location.search).get('view');
+  if (v === 'tv') return 'tv';
+  if (v === 'live') return 'live';
+  return 'host';
+}
+
+export default function App() {
+  const viewParam = getUrlViewParam();
+
+  const mode = usePokerStore((s) => s.mode);
+  const tournament = usePokerStore((s) => s.tournament);
+  const cashGame = usePokerStore((s) => s.cashGame);
+  const undoStack = usePokerStore((s) => s.undoStack);
+  const blindPresets = usePokerStore((s) => s.blindPresets);
+  const roster = usePokerStore((s) => s.roster);
+  const settings = usePokerStore((s) => s.settings);
+
+  const setMode = usePokerStore((s) => s.setMode);
+  const undoTournament = usePokerStore((s) => s.undoTournament);
+  const nextLevel = usePokerStore((s) => s.nextLevel);
+  const setTournamentLevels = usePokerStore((s) => s.setTournamentLevels);
+  const setClockLevel = usePokerStore((s) => s.setClockLevel);
+  const saveCustomPreset = usePokerStore((s) => s.saveCustomPreset);
+  const deleteCustomPreset = usePokerStore((s) => s.deleteCustomPreset);
+  const startNewTournament = usePokerStore((s) => s.startNewTournament);
+  const startNewCashGame = usePokerStore((s) => s.startNewCashGame);
+  const archiveCurrentTournament = usePokerStore((s) => s.archiveCurrentTournament);
+  const archiveCurrentCashGame = usePokerStore((s) => s.archiveCurrentCashGame);
+  const getLivePayload = usePokerStore((s) => s.getLivePayload);
+
+  const [activeTab, setActiveTab] = useState<MainTab>('timer');
+  const [tvOverlay, setTvOverlay] = useState(false);
+  const [structureOpen, setStructureOpen] = useState(false);
+  const [newMatchOpen, setNewMatchOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Live Wi-Fi sync state
+  const [serverInfo, setServerInfo] = useState<LiveServerInfo | null>(null);
+  const [remotePayload, setRemotePayload] = useState<LiveSyncPayload | null>(null);
+  const [sseConnected, setSseConnected] = useState(false);
+
+  const lastWarnKeyRef = useRef<string>('');
+  const lastTickSecRef = useRef<number>(-1);
+  const lastAdvanceKeyRef = useRef<string>('');
+
+  const strings = t(settings.language);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), 2200);
+    return () => clearTimeout(id);
+  }, [toast]);
+
+  // Global lightweight ticker (250ms while clock is running, 1000ms idle)
+  useEffect(() => {
+    const isActiveClock =
+      viewParam !== 'host' || tournament.clock.isRunning || Boolean(cashGame.startedAt);
+    const id = setInterval(() => setNow(Date.now()), isActiveClock ? 250 : 1000);
+    return () => clearInterval(id);
+  }, [viewParam, tournament.clock.isRunning, cashGame.startedAt]);
+
+  // Unlock Web Audio on first touch
+  useEffect(() => {
+    const handler = () => unlockAudio();
+    window.addEventListener('pointerdown', handler, { once: true });
+    return () => window.removeEventListener('pointerdown', handler);
+  }, []);
+
+  // Screen Wake Lock
+  useEffect(() => {
+    if (viewParam === 'host' && !settings.wakeLockEnabled) {
+      releaseWakeLock();
+      return;
+    }
+    const shouldLock =
+      viewParam === 'tv' ||
+      tvOverlay ||
+      (settings.wakeLockEnabled && tournament.clock.isRunning);
+
+    if (shouldLock) {
+      acquireWakeLock();
+    } else {
+      releaseWakeLock();
+    }
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && shouldLock) {
+        acquireWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [viewParam, tvOverlay, settings.wakeLockEnabled, tournament.clock.isRunning]);
+
+  // Clock warning, countdown ticks, and automatic level advance (HOST ONLY)
+  useEffect(() => {
+    if (viewParam !== 'host') return;
+    if (mode !== 'tournament' || !tournament.clock.isRunning) return;
+
+    const remainingMs = getRemainingMs(tournament.clock, now);
+    const remSec = Math.ceil(remainingMs / 1000);
+    const levelKey = `${tournament.id}-${tournament.clock.levelIndex}`;
+
+    // 1-minute warning
+    if (
+      settings.warningSeconds > 0 &&
+      remSec === settings.warningSeconds &&
+      lastWarnKeyRef.current !== levelKey
+    ) {
+      lastWarnKeyRef.current = levelKey;
+      if (settings.soundEnabled) playWarningBeep();
+      vibrate([120, 80, 120]);
+    }
+
+    // Final 5-second ticks
+    if (settings.countdownTicks && remSec > 0 && remSec <= 5 && remSec !== lastTickSecRef.current) {
+      lastTickSecRef.current = remSec;
+      if (settings.soundEnabled) playCountdownTick();
+    }
+
+    // Advance when time hits 0
+    if (remainingMs <= 0 && lastAdvanceKeyRef.current !== levelKey) {
+      lastAdvanceKeyRef.current = levelKey;
+      const nextIdx = tournament.clock.levelIndex + 1;
+      if (nextIdx < tournament.levels.length) {
+        const nextLvl = tournament.levels[nextIdx];
+        nextLevel(true);
+        if (settings.soundEnabled) {
+          if (nextLvl.isBreak) playBreakChime();
+          else playLevelUpBell();
+        }
+        vibrate([200, 100, 200]);
+        if (settings.voiceEnabled) {
+          if (nextLvl.isBreak) {
+            speakAnnouncement(
+              nextLvl.colorUpChip
+                ? `Pausa! Ricordate il color-up delle fiches da ${nextLvl.colorUpChip}.`
+                : 'Pausa! Buon relax.',
+              settings.language,
+            );
+          } else {
+            const pNum = getPlayableLevelNumber(tournament.levels, nextIdx);
+            const msg =
+              settings.language === 'it'
+                ? `Livello ${pNum}! Bui ${nextLvl.sb}, ${nextLvl.bb}${nextLvl.ante > 0 ? `, ante ${nextLvl.ante}` : ''}.`
+                : `Level ${pNum}! Blinds ${nextLvl.sb}, ${nextLvl.bb}${nextLvl.ante > 0 ? `, ante ${nextLvl.ante}` : ''}.`;
+            speakAnnouncement(msg, settings.language);
+          }
+        }
+      } else {
+        // End of last level
+        if (settings.soundEnabled) playLevelUpBell();
+        usePokerStore.getState().pauseClock();
+      }
+    }
+  }, [now, viewParam, mode, tournament, settings, nextLevel]);
+
+  // Probe optional local Wi-Fi companion server
+  useEffect(() => {
+    let active = true;
+    probeLiveServer().then((info) => {
+      if (!active || !info) return;
+      setServerInfo(info);
+      if (viewParam === 'live' || viewParam === 'tv') {
+        fetchLiveState().then((data) => {
+          if (active && data) setRemotePayload(data);
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [viewParam]);
+
+  // Host pushes live state changes automatically when LAN server is detected
+  useEffect(() => {
+    if (viewParam !== 'host' || !serverInfo) return;
+    const timer = setTimeout(() => {
+      pushLiveState(getLivePayload());
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [viewParam, serverInfo, mode, tournament, cashGame, settings.currency, settings.language, getLivePayload]);
+
+  // Spectator & TV subscribe to SSE when LAN server is active
+  useEffect(() => {
+    if ((viewParam !== 'live' && viewParam !== 'tv') || !serverInfo) return;
+    return subscribeLiveEvents(
+      (payload) => setRemotePayload(payload),
+      (connected) => setSseConnected(connected),
+    );
+  }, [viewParam, serverInfo]);
+
+  // ---------------- Dedicated Spectator View ----------------
+  if (viewParam === 'live') {
+    const payload = remotePayload ?? getLivePayload();
+    return <SpectatorView payload={payload} connected={sseConnected || !serverInfo} now={now} />;
+  }
+
+  // ---------------- Dedicated TV View (URL ?view=tv) ----------------
+  if (viewParam === 'tv') {
+    const activeTournament = remotePayload?.tournament ?? tournament;
+    const activeCurrency = remotePayload?.currency ?? settings.currency;
+    return (
+      <TvDisplayView
+        tournament={activeTournament}
+        currency={activeCurrency}
+        roundingStep={settings.roundingStep}
+        now={now}
+      />
+    );
+  }
+
+  const navItems: Array<{ id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'timer', label: strings.tabs.timer, icon: Timer },
+    { id: 'players', label: strings.tabs.players, icon: Users },
+    { id: 'tables', label: strings.tabs.tables, icon: LayoutGrid },
+    { id: 'chips', label: strings.tabs.chips, icon: Coins },
+    { id: 'league', label: strings.tabs.league, icon: Trophy },
+  ];
+
+  return (
+    <div className="min-h-screen felt-bg text-[#F4F7F5] flex flex-col">
+      <CopyToast message={toast} />
+
+      {/* Top App Bar */}
+      <header className="sticky top-0 z-30 safe-top px-4 pb-2.5 bg-[#090D0C]/85 backdrop-blur-md border-b border-white/[0.05]">
+        <div className="max-w-lg mx-auto flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="Fiches" className="w-7 h-7 rounded-lg shrink-0" />
+            <div className="flex p-0.5 rounded-full bg-[#182320] border border-white/[0.07]">
+              <button
+                onClick={() => setMode('tournament')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+                  mode === 'tournament' ? 'bg-[#10B981] text-[#051B14]' : 'text-[#94A8A1]'
+                }`}
+              >
+                {strings.tournament}
+              </button>
+              <button
+                onClick={() => setMode('cash')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+                  mode === 'cash' ? 'bg-[#E8BE67] text-[#1D1606]' : 'text-[#94A8A1]'
+                }`}
+              >
+                {strings.cash}
+              </button>
+            </div>
+          </div>
+
+          <div className="ml-auto flex items-center gap-1.5">
+            {mode === 'tournament' && undoStack.length > 0 && (
+              <button
+                onClick={() => {
+                  undoTournament();
+                  showToast('Ultima azione annullata');
+                }}
+                aria-label={strings.undo}
+                className="p-2 rounded-xl bg-white/[0.07] text-[#E8BE67] active:scale-95 transition"
+              >
+                <Undo2 className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              onClick={() => setTvOverlay(true)}
+              aria-label="Apri display TV"
+              className="p-2 rounded-xl bg-white/[0.07] text-[#D1DFDA] active:scale-95 transition"
+            >
+              <Monitor className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setQrOpen(true)}
+              aria-label="Condividi QR Live"
+              className={`p-2 rounded-xl border active:scale-95 transition ${
+                serverInfo
+                  ? 'bg-[#10B981]/20 border-[#10B981]/40 text-[#34D399]'
+                  : 'bg-white/[0.07] border-transparent text-[#D1DFDA]'
+              }`}
+            >
+              <QrCode className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 pt-2">
+        {activeTab === 'timer' && (
+          <TimerView
+            now={now}
+            onOpenStructure={() => setStructureOpen(true)}
+            onOpenNewMatch={() => setNewMatchOpen(true)}
+            onNavigateTables={() => setActiveTab('tables')}
+            onNavigatePlayers={() => setActiveTab('players')}
+          />
+        )}
+        {activeTab === 'players' && <PlayersView onToast={showToast} />}
+        {activeTab === 'tables' && <TablesView onToast={showToast} />}
+        {activeTab === 'chips' && <ChipsView onToast={showToast} />}
+        {activeTab === 'league' && <LeagueView onToast={showToast} />}
+      </main>
+
+      {/* Bottom Navigation */}
+      <nav className="fixed bottom-0 inset-x-0 z-30 bg-[#0B1210]/92 backdrop-blur-lg border-t border-white/[0.08] safe-bottom">
+        <div className="max-w-lg mx-auto grid grid-cols-5 px-1 pt-1.5 pb-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setActiveTab(item.id)}
+                className={`flex flex-col items-center gap-0.5 py-1.5 rounded-xl transition active:scale-95 ${
+                  active ? 'text-[#34D399]' : 'text-[#6E827B]'
+                }`}
+              >
+                <Icon className={`w-5 h-5 ${active ? 'stroke-[2.4]' : 'stroke-[1.9]'}`} />
+                <span className={`text-[10px] font-bold tracking-wide ${active ? 'text-[#34D399]' : ''}`}>
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Modals & Overlays */}
+      {tvOverlay && (
+        <TvDisplayView
+          tournament={tournament}
+          currency={settings.currency}
+          roundingStep={settings.roundingStep}
+          now={now}
+          onExit={() => setTvOverlay(false)}
+        />
+      )}
+
+      <StructureSheet
+        open={structureOpen}
+        onClose={() => setStructureOpen(false)}
+        levels={tournament.levels}
+        currentLevelIndex={tournament.clock.levelIndex}
+        presets={blindPresets}
+        startingStack={tournament.config.startingStack}
+        anteType={tournament.config.anteType}
+        onApplyLevels={(levels, presetId) => setTournamentLevels(levels, presetId)}
+        onJumpToLevel={(idx) => setClockLevel(idx)}
+        onSavePreset={saveCustomPreset}
+        onDeletePreset={deleteCustomPreset}
+        onToast={showToast}
+      />
+
+      <NewMatchSheet
+        open={newMatchOpen}
+        onClose={() => setNewMatchOpen(false)}
+        mode={mode}
+        currency={settings.currency}
+        presets={blindPresets}
+        roster={roster}
+        currentConfig={tournament.config}
+        onArchivePrevious={() => {
+          if (mode === 'tournament') archiveCurrentTournament();
+          else archiveCurrentCashGame();
+        }}
+        onCreateTournament={({ config, preset, playerNames, autoDrawSeats }) => {
+          startNewTournament({
+            config,
+            levels: preset.levels,
+            presetId: preset.id,
+            playerNames,
+            autoDrawSeats,
+          });
+          setActiveTab('timer');
+          showToast('Nuovo torneo creato!');
+        }}
+        onCreateCashGame={(opts) => {
+          startNewCashGame(opts);
+          setActiveTab('timer');
+          showToast('Nuova sessione Cash creata!');
+        }}
+      />
+
+      <QrModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        serverInfo={serverInfo}
+        onToast={showToast}
+        onEnterTvMode={() => setTvOverlay(true)}
+      />
+    </div>
+  );
+}
