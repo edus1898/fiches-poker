@@ -6,6 +6,7 @@ import { calculatePayouts, computePrizePool, suggestPayoutPercentages } from '..
 import {
   applyMoves,
   assignRandomSeats,
+  assignSequentialSeats,
   computeBalanceRecommendation,
   removePlayerFromTables,
   seatLatePlayer,
@@ -153,7 +154,7 @@ interface PokerStoreState {
 
   // Tournament Config & Structure
   updateTournamentConfig: (patch: Partial<TournamentConfig>) => void;
-  setTournamentLevels: (levels: BlindLevel[], presetId?: string) => void;
+  setTournamentLevels: (levels: BlindLevel[], presetId?: string, resetClock?: boolean) => void;
   saveCustomPreset: (name: string, description: string, levels: BlindLevel[], startingStack: number) => void;
   deleteCustomPreset: (id: string) => void;
   startNewTournament: (opts: {
@@ -197,6 +198,8 @@ interface PokerStoreState {
   removeCashPlayer: (playerId: string) => void;
   toggleTransferSettled: (key: string) => void;
   startCashSessionTimer: () => void;
+  resetCashSessionTimer: () => void;
+  drawCashSeats: () => void;
   archiveCurrentCashGame: () => MatchHistoryEntry | null;
 
   // Chips
@@ -287,6 +290,7 @@ export const usePokerStore = create<PokerStoreState>()(
             mode: s.mode,
             currency: s.settings.currency,
             language: s.settings.language,
+            roundingStep: s.settings.roundingStep,
             tournament: s.tournament,
             cashGame: s.cashGame,
           };
@@ -408,22 +412,30 @@ export const usePokerStore = create<PokerStoreState>()(
             };
           }),
 
-        setTournamentLevels: (levels, presetId) =>
+        setTournamentLevels: (levels, presetId, resetClock = false) =>
           set((s) => {
             if (levels.length === 0) return s;
-            const idx = Math.min(s.tournament.clock.levelIndex, levels.length - 1);
+            const prevIdx = s.tournament.clock.levelIndex;
+            const idx = Math.min(prevIdx, levels.length - 1);
+            const prevLvl = s.tournament.levels[idx];
+            const nextLvl = levels[idx];
+            const durationChanged = !prevLvl || prevLvl.durationMinutes !== nextLvl.durationMinutes;
+            const shouldResetClock = resetClock || idx !== prevIdx || durationChanged;
+            const now = Date.now();
             return {
               undoStack: pushUndo(s),
               tournament: {
                 ...s.tournament,
                 presetId: presetId ?? s.tournament.presetId,
                 levels: levels.map((l) => ({ ...l })),
-                clock: {
-                  ...s.tournament.clock,
-                  levelIndex: idx,
-                  remainingMsAtAnchor: levels[idx].durationMinutes * 60000,
-                  anchorTimestamp: s.tournament.clock.isRunning ? Date.now() : null,
-                },
+                clock: shouldResetClock
+                  ? {
+                      ...s.tournament.clock,
+                      levelIndex: idx,
+                      remainingMsAtAnchor: nextLvl.durationMinutes * 60000,
+                      anchorTimestamp: s.tournament.clock.isRunning ? now : null,
+                    }
+                  : { ...s.tournament.clock },
               },
             };
           }),
@@ -470,16 +482,10 @@ export const usePokerStore = create<PokerStoreState>()(
                   players.map((p) => p.id),
                   config.maxSeatsPerTable,
                 )
-              : [
-                  {
-                    id: 'table-1',
-                    tableNumber: 1,
-                    seats: Array.from({ length: config.maxSeatsPerTable }, (_, i) => ({
-                      seatNumber: i + 1,
-                      playerId: players[i]?.id ?? null,
-                    })),
-                  },
-                ];
+              : assignSequentialSeats(
+                  players.map((p) => p.id),
+                  config.maxSeatsPerTable,
+                );
 
             const existingRosterLower = new Set(s.roster.map((r) => r.name.toLowerCase()));
             const newFriends: FriendProfile[] = [];
@@ -568,7 +574,16 @@ export const usePokerStore = create<PokerStoreState>()(
         // ---------------- Tournament Players ----------------
         addTournamentPlayers: (names, markPaid = false) =>
           set((s) => {
-            const clean = names.map((n) => n.trim()).filter(Boolean);
+            const seen = new Set(s.tournament.players.map((p) => p.name.trim().toLowerCase()));
+            const clean: string[] = [];
+            for (const raw of names) {
+              const trimmed = raw.trim();
+              if (!trimmed) continue;
+              const lower = trimmed.toLowerCase();
+              if (seen.has(lower)) continue;
+              seen.add(lower);
+              clean.push(trimmed);
+            }
             if (clean.length === 0) return s;
             const now = Date.now();
             const newPlayers: Player[] = clean.map((name) => ({
@@ -854,6 +869,7 @@ export const usePokerStore = create<PokerStoreState>()(
                 })),
                 settledTransferKeys: [],
                 startedAt: now,
+                elapsedMs: 0,
               },
             };
           }),
@@ -866,7 +882,16 @@ export const usePokerStore = create<PokerStoreState>()(
         addCashPlayers: (names) =>
           set((s) => {
             const now = Date.now();
-            const clean = names.map((n) => n.trim()).filter(Boolean);
+            const seen = new Set(s.cashGame.players.map((p) => p.name.trim().toLowerCase()));
+            const clean: string[] = [];
+            for (const raw of names) {
+              const trimmed = raw.trim();
+              if (!trimmed) continue;
+              const lower = trimmed.toLowerCase();
+              if (seen.has(lower)) continue;
+              seen.add(lower);
+              clean.push(trimmed);
+            }
             if (clean.length === 0) return s;
             const added = clean.map((name) => ({
               id: uid('cp'),
@@ -964,10 +989,45 @@ export const usePokerStore = create<PokerStoreState>()(
           }),
 
         startCashSessionTimer: () =>
+          set((s) => {
+            const c = s.cashGame;
+            const now = Date.now();
+            if (c.startedAt) {
+              const added = Math.max(0, now - c.startedAt);
+              return {
+                cashGame: {
+                  ...c,
+                  startedAt: null,
+                  elapsedMs: (c.elapsedMs ?? 0) + added,
+                },
+              };
+            }
+            return {
+              cashGame: {
+                ...c,
+                startedAt: now,
+                elapsedMs: c.elapsedMs ?? 0,
+              },
+            };
+          }),
+
+        resetCashSessionTimer: () =>
           set((s) => ({
             cashGame: {
               ...s.cashGame,
-              startedAt: s.cashGame.startedAt ? null : Date.now(),
+              startedAt: null,
+              elapsedMs: 0,
+            },
+          })),
+
+        drawCashSeats: () =>
+          set((s) => ({
+            cashGame: {
+              ...s.cashGame,
+              tables: assignRandomSeats(
+                s.cashGame.players.map((p) => p.id),
+                Math.max(9, s.cashGame.players.length <= 10 ? s.cashGame.players.length : 9),
+              ),
             },
           })),
 

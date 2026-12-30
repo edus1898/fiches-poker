@@ -12,6 +12,8 @@ import {
   vibrate,
 } from './engine/audio';
 import { getPlayableLevelNumber, getRemainingMs } from './engine/blinds';
+import { computeBalanceRecommendation } from './engine/seating';
+import { buildCashWhatsAppSummary, buildTournamentWhatsAppSummary } from './engine/share';
 import { fetchLiveState, probeLiveServer, pushLiveState, subscribeLiveEvents, type LiveServerInfo } from './engine/liveSync';
 import { usePokerStore } from './store/usePokerStore';
 import { t } from './i18n';
@@ -24,8 +26,9 @@ import { TvDisplayView } from './views/TvDisplayView';
 import { SpectatorView } from './views/SpectatorView';
 import { StructureSheet } from './components/StructureSheet';
 import { NewMatchSheet } from './components/NewMatchSheet';
+import { TournamentEditSheet } from './components/TournamentEditSheet';
 import { QrModal } from './components/QrModal';
-import { CopyToast } from './components/ui';
+import { CopyToast, copyText } from './components/ui';
 import type { LiveSyncPayload, MainTab } from './engine/types';
 
 function getUrlViewParam(): 'host' | 'tv' | 'live' {
@@ -49,7 +52,10 @@ export default function App() {
 
   const setMode = usePokerStore((s) => s.setMode);
   const undoTournament = usePokerStore((s) => s.undoTournament);
+  const toggleClock = usePokerStore((s) => s.toggleClock);
   const nextLevel = usePokerStore((s) => s.nextLevel);
+  const prevLevel = usePokerStore((s) => s.prevLevel);
+  const updateTournamentConfig = usePokerStore((s) => s.updateTournamentConfig);
   const setTournamentLevels = usePokerStore((s) => s.setTournamentLevels);
   const setClockLevel = usePokerStore((s) => s.setClockLevel);
   const saveCustomPreset = usePokerStore((s) => s.saveCustomPreset);
@@ -63,6 +69,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('timer');
   const [tvOverlay, setTvOverlay] = useState(false);
   const [structureOpen, setStructureOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [newMatchOpen, setNewMatchOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -140,6 +147,17 @@ export default function App() {
     const remainingMs = getRemainingMs(tournament.clock, now);
     const remSec = Math.ceil(remainingMs / 1000);
     const levelKey = `${tournament.id}-${tournament.clock.levelIndex}`;
+
+    // Re-arm guards if host reset or added time to the current level
+    if (remainingMs > 1000 && lastAdvanceKeyRef.current === levelKey) {
+      lastAdvanceKeyRef.current = '';
+    }
+    if (remSec > settings.warningSeconds + 1 && lastWarnKeyRef.current === levelKey) {
+      lastWarnKeyRef.current = '';
+    }
+    if (remSec > 6 && lastTickSecRef.current !== -1) {
+      lastTickSecRef.current = -1;
+    }
 
     // 1-minute warning
     if (
@@ -238,22 +256,45 @@ export default function App() {
 
   // ---------------- Dedicated TV View (URL ?view=tv) ----------------
   if (viewParam === 'tv') {
+    const activeMode = remotePayload?.mode ?? mode;
     const activeTournament = remotePayload?.tournament ?? tournament;
+    const activeCash = remotePayload?.cashGame ?? cashGame;
     const activeCurrency = remotePayload?.currency ?? settings.currency;
+    const activeRounding = remotePayload?.roundingStep ?? settings.roundingStep;
     return (
       <TvDisplayView
+        mode={activeMode}
         tournament={activeTournament}
+        cashGame={activeCash}
         currency={activeCurrency}
-        roundingStep={settings.roundingStep}
+        roundingStep={activeRounding}
         now={now}
       />
     );
   }
 
-  const navItems: Array<{ id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  const needsBalance =
+    mode === 'tournament' &&
+    Boolean(
+      computeBalanceRecommendation(
+        tournament.tables,
+        tournament.players,
+        tournament.config.maxSeatsPerTable,
+      ),
+    );
+  const unpaidCount =
+    mode === 'tournament' ? tournament.players.filter((p) => !p.paid).length : 0;
+
+  const navItems: Array<{
+    id: MainTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badgeDot?: boolean;
+    badgeCount?: number;
+  }> = [
     { id: 'timer', label: strings.tabs.timer, icon: Timer },
-    { id: 'players', label: strings.tabs.players, icon: Users },
-    { id: 'tables', label: strings.tabs.tables, icon: LayoutGrid },
+    { id: 'players', label: strings.tabs.players, icon: Users, badgeCount: unpaidCount },
+    { id: 'tables', label: strings.tabs.tables, icon: LayoutGrid, badgeDot: needsBalance },
     { id: 'chips', label: strings.tabs.chips, icon: Coins },
     { id: 'league', label: strings.tabs.league, icon: Trophy },
   ];
@@ -328,9 +369,11 @@ export default function App() {
           <TimerView
             now={now}
             onOpenStructure={() => setStructureOpen(true)}
+            onOpenEditTournament={() => setEditOpen(true)}
             onOpenNewMatch={() => setNewMatchOpen(true)}
             onNavigateTables={() => setActiveTab('tables')}
             onNavigatePlayers={() => setActiveTab('players')}
+            onToast={showToast}
           />
         )}
         {activeTab === 'players' && <PlayersView onToast={showToast} />}
@@ -349,11 +392,21 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center gap-0.5 py-1.5 rounded-xl transition active:scale-95 ${
+                className={`relative flex flex-col items-center gap-0.5 py-1.5 rounded-xl transition active:scale-95 ${
                   active ? 'text-[#34D399]' : 'text-[#6E827B]'
                 }`}
               >
-                <Icon className={`w-5 h-5 ${active ? 'stroke-[2.4]' : 'stroke-[1.9]'}`} />
+                <div className="relative">
+                  <Icon className={`w-5 h-5 ${active ? 'stroke-[2.4]' : 'stroke-[1.9]'}`} />
+                  {item.badgeDot && (
+                    <span className="absolute -top-0.5 -right-1 w-2.5 h-2.5 rounded-full bg-[#F59E0B] ring-2 ring-[#0B1210]" />
+                  )}
+                  {!item.badgeDot && item.badgeCount !== undefined && item.badgeCount > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#EF4444] text-[9px] font-extrabold text-white flex items-center justify-center tabular-nums">
+                      {item.badgeCount}
+                    </span>
+                  )}
+                </div>
                 <span className={`text-[10px] font-bold tracking-wide ${active ? 'text-[#34D399]' : ''}`}>
                   {item.label}
                 </span>
@@ -366,11 +419,16 @@ export default function App() {
       {/* Modals & Overlays */}
       {tvOverlay && (
         <TvDisplayView
+          mode={mode}
           tournament={tournament}
+          cashGame={cashGame}
           currency={settings.currency}
           roundingStep={settings.roundingStep}
           now={now}
           onExit={() => setTvOverlay(false)}
+          onToggleClock={toggleClock}
+          onPrevLevel={prevLevel}
+          onNextLevel={() => nextLevel()}
         />
       )}
 
@@ -389,6 +447,15 @@ export default function App() {
         onToast={showToast}
       />
 
+      <TournamentEditSheet
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        config={tournament.config}
+        currency={settings.currency}
+        onSave={updateTournamentConfig}
+        onToast={showToast}
+      />
+
       <NewMatchSheet
         open={newMatchOpen}
         onClose={() => setNewMatchOpen(false)}
@@ -397,6 +464,8 @@ export default function App() {
         presets={blindPresets}
         roster={roster}
         currentConfig={tournament.config}
+        currentTournament={tournament}
+        currentCashGame={cashGame}
         onArchivePrevious={() => {
           if (mode === 'tournament') archiveCurrentTournament();
           else archiveCurrentCashGame();
@@ -425,6 +494,14 @@ export default function App() {
         serverInfo={serverInfo}
         onToast={showToast}
         onEnterTvMode={() => setTvOverlay(true)}
+        onCopySummary={async () => {
+          const text =
+            mode === 'tournament'
+              ? buildTournamentWhatsAppSummary(tournament, settings.currency, settings.roundingStep)
+              : buildCashWhatsAppSummary(cashGame, settings.currency);
+          const ok = await copyText(text);
+          if (ok) showToast('Riepilogo copiato per WhatsApp!');
+        }}
       />
     </div>
   );

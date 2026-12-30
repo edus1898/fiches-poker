@@ -74,6 +74,59 @@ export function assignRandomSeats(
 }
 
 /**
+ * Evenly distributes active players across ceil(N / maxSeatsPerTable) tables in order (no shuffling).
+ */
+export function assignSequentialSeats(
+  activePlayerIds: string[],
+  maxSeatsPerTable: number,
+): Table[] {
+  const maxSeats = Math.max(2, Math.min(10, maxSeatsPerTable));
+  if (activePlayerIds.length === 0) {
+    return [
+      {
+        id: 'table-1',
+        tableNumber: 1,
+        seats: Array.from({ length: maxSeats }, (_, idx) => ({ seatNumber: idx + 1, playerId: null })),
+      },
+    ];
+  }
+
+  const numTables = Math.ceil(activePlayerIds.length / maxSeats);
+  const tables: Table[] = Array.from({ length: numTables }, (_, tIdx) => ({
+    id: `table-${tIdx + 1}`,
+    tableNumber: tIdx + 1,
+    seats: Array.from({ length: maxSeats }, (_, sIdx) => ({ seatNumber: sIdx + 1, playerId: null })),
+  }));
+
+  activePlayerIds.forEach((pid, idx) => {
+    const tIdx = Math.floor(idx / maxSeats);
+    const sIdx = idx % maxSeats;
+    const seat = tables[tIdx]?.seats[sIdx];
+    if (seat) seat.playerId = pid;
+  });
+
+  // Balance tables so they differ by at most 1 player (round-robin if uneven)
+  if (numTables > 1) {
+    const counts = tables.map(countTablePlayers);
+    if (Math.max(...counts) - Math.min(...counts) >= 2) {
+      const balanced: Table[] = Array.from({ length: numTables }, (_, tIdx) => ({
+        id: `table-${tIdx + 1}`,
+        tableNumber: tIdx + 1,
+        seats: Array.from({ length: maxSeats }, (_, sIdx) => ({ seatNumber: sIdx + 1, playerId: null })),
+      }));
+      const cursors = balanced.map(() => 0);
+      activePlayerIds.forEach((pid, idx) => {
+        const tIdx = idx % numTables;
+        balanced[tIdx].seats[cursors[tIdx]++].playerId = pid;
+      });
+      return balanced;
+    }
+  }
+
+  return tables;
+}
+
+/**
  * Seats a late-registering or re-entering player into the open seat of the smallest table.
  * Opens a new table if all existing tables are full.
  */

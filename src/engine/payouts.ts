@@ -50,6 +50,21 @@ export function computePrizePool(config: TournamentConfig, players: Player[]): P
 }
 
 /**
+ * Computes exact total chips in play accounting for starting stacks, distinct rebuy chips, and add-on chips.
+ */
+export function computeTotalChipsInPlay(config: TournamentConfig, players: Player[]): number {
+  const totalBuyIns = players.length;
+  const totalRebuys = players.reduce((s, p) => s + p.rebuys, 0);
+  const totalAddons = players.reduce((s, p) => s + (p.addon ? 1 : 0), 0);
+  const rebuyChips = config.rebuyChips > 0 ? config.rebuyChips : config.startingStack;
+  return (
+    totalBuyIns * Math.max(0, config.startingStack) +
+    totalRebuys * Math.max(0, rebuyChips) +
+    totalAddons * Math.max(0, config.addonChips)
+  );
+}
+
+/**
  * Returns clean, balanced home-game payout percentages scaling smoothly from 2 to 40+ entries.
  */
 export function suggestPayoutPercentages(totalEntries: number, placesOverride = 0): number[] {

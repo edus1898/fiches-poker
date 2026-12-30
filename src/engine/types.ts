@@ -157,6 +157,10 @@ export interface CashGameState {
   /** Settled transfer keys ("fromId->toId") */
   settledTransferKeys: string[];
   startedAt: number | null;
+  /** Accumulated session duration in ms when paused */
+  elapsedMs?: number;
+  /** Optional seated table layout for cash game */
+  tables?: Table[];
 }
 
 export interface ChipDenom {
@@ -222,6 +226,7 @@ export interface LiveSyncPayload {
   mode: AppMode;
   currency: Currency;
   language: Language;
+  roundingStep?: number;
   tournament: TournamentState;
   cashGame: CashGameState;
 }

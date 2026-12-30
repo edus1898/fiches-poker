@@ -3,8 +3,10 @@ import {
   calculateChipChop,
   calculateICM,
   calculatePayouts,
+  computeTotalChipsInPlay,
   suggestPayoutPercentages,
 } from '../payouts';
+import type { Player, TournamentConfig } from '../types';
 
 describe('payouts & ICM engine', () => {
   it.each([123, 250, 333, 470, 815, 1000])(
@@ -49,5 +51,19 @@ describe('payouts & ICM engine', () => {
     ]);
     const total = Math.round(res.reduce((s, r) => s + r.amount, 0) * 100) / 100;
     expect(total).toBe(333);
+  });
+
+  it('computes total chips in play including distinct rebuyChips and addonChips', () => {
+    const config = {
+      startingStack: 10000,
+      rebuyChips: 12000,
+      addonChips: 15000,
+    } as TournamentConfig;
+    const players: Player[] = [
+      { id: '1', name: 'A', paid: true, rebuys: 2, addon: true, status: 'active', bountiesWon: 0, bountyValueWon: 0, joinedAt: 0 },
+      { id: '2', name: 'B', paid: true, rebuys: 0, addon: false, status: 'active', bountiesWon: 0, bountyValueWon: 0, joinedAt: 0 },
+    ];
+    // 2*10000 + 2*12000 + 1*15000 = 59000
+    expect(computeTotalChipsInPlay(config, players)).toBe(59000);
   });
 });

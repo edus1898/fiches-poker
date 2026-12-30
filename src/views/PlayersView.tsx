@@ -19,12 +19,13 @@ import {
   calculateICM,
   calculatePayouts,
   computePrizePool,
+  computeTotalChipsInPlay,
   suggestPayoutPercentages,
 } from '../engine/payouts';
 import { getPlayerSeatMap } from '../engine/seating';
 import { computeCashSummary, getPlayerTotalBuyIn } from '../engine/settlement';
 import { buildCashWhatsAppSummary, buildTournamentWhatsAppSummary, formatMoney } from '../engine/share';
-import { formatChipNumber } from '../engine/blinds';
+import { formatChipNumber, getPlayableLevelNumber } from '../engine/blinds';
 import { usePokerStore } from '../store/usePokerStore';
 import { BottomSheet, InitialsAvatar, Pill, copyText } from '../components/ui';
 import { PokerChip } from '../components/PokerChip';
@@ -59,6 +60,7 @@ const TournamentPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ o
   const eliminatePlayer = usePokerStore((s) => s.eliminatePlayer);
   const reenterPlayer = usePokerStore((s) => s.reenterPlayer);
   const updatePlayerChips = usePokerStore((s) => s.updatePlayerChips);
+  const updatePlayerNotes = usePokerStore((s) => s.updatePlayerNotes);
   const removeTournamentPlayer = usePokerStore((s) => s.removeTournamentPlayer);
   const updateTournamentConfig = usePokerStore((s) => s.updateTournamentConfig);
   const archiveCurrentTournament = usePokerStore((s) => s.archiveCurrentTournament);
@@ -116,10 +118,19 @@ const TournamentPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ o
       });
   }, [tournament.players, filter, query]);
 
-  const totalChipsInPlay =
-    pool.totalEntries * tournament.config.startingStack +
-    pool.totalAddons * tournament.config.addonChips;
+  const totalChipsInPlay = computeTotalChipsInPlay(tournament.config, tournament.players);
   const avgStack = activePlayers.length > 0 ? Math.round(totalChipsInPlay / activePlayers.length) : 0;
+  const currentPlayableLevel = getPlayableLevelNumber(
+    tournament.levels,
+    tournament.clock.levelIndex,
+  );
+  const isPastRebuyLevel =
+    tournament.config.rebuyMaxLevel > 0 &&
+    currentPlayableLevel > tournament.config.rebuyMaxLevel;
+  const customPctSum =
+    tournament.config.customPayoutPercentages.length > 0
+      ? Math.round(tournament.config.customPayoutPercentages.reduce((a, b) => a + b, 0) * 10) / 10
+      : 100;
 
   const dealEntries = activePlayers.map((p) => ({
     playerId: p.id,
@@ -322,7 +333,17 @@ const TournamentPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ o
 
           {/* Paid places selector */}
           <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-bold text-[#D1DFDA]">Posizioni a premio</span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-[#D1DFDA]">Posizioni a premio</span>
+              {tournament.config.customPayoutPercentages.length > 0 && (
+                <button
+                  onClick={() => updateTournamentConfig({ customPayoutPercentages: [] })}
+                  className="text-[10px] font-bold text-[#34D399] bg-[#10B981]/15 px-2 py-0.5 rounded-full"
+                >
+                  Auto
+                </button>
+              )}
+            </div>
             <div className="flex items-center gap-2">
               <button
                 onClick={() =>
@@ -350,18 +371,38 @@ const TournamentPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ o
             </div>
           </div>
 
-          {/* Payout ladder */}
+          {/* Payout ladder with inline % editing */}
           <div className="space-y-2">
-            {payouts.map((slot) => {
+            {payouts.map((slot, idx) => {
               const medal = slot.place === 1 ? '🥇' : slot.place === 2 ? '🥈' : slot.place === 3 ? '🥉' : `${slot.place}°`;
+              const displayPct =
+                tournament.config.customPayoutPercentages[idx] ?? slot.percentage;
               return (
                 <div
                   key={slot.place}
-                  className="card-glass rounded-2xl px-4 py-3 flex items-center justify-between"
+                  className="card-glass rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2"
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5">
                     <span className="text-base font-bold w-7">{medal}</span>
-                    <span className="text-xs font-semibold text-[#94A8A1] tabular-nums">{slot.percentage}%</span>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={0.5}
+                        value={displayPct}
+                        onChange={(e) => {
+                          const base =
+                            tournament.config.customPayoutPercentages.length === payouts.length
+                              ? [...tournament.config.customPayoutPercentages]
+                              : payouts.map((p) => p.percentage);
+                          base[idx] = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                          updateTournamentConfig({ customPayoutPercentages: base });
+                        }}
+                        className="w-16 bg-black/30 border border-white/10 rounded-lg px-2 py-1 text-xs font-semibold text-right tabular-nums text-[#D1DFDA]"
+                      />
+                      <span className="text-[11px] text-[#94A8A1]">%</span>
+                    </div>
                   </div>
                   <span className="text-lg font-extrabold tabular-nums text-[#E8BE67]">
                     {formatMoney(slot.amount, currency)}
@@ -369,6 +410,11 @@ const TournamentPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ o
                 </div>
               );
             })}
+            {tournament.config.customPayoutPercentages.length > 0 && Math.abs(customPctSum - 100) > 0.1 && (
+              <div className="text-[11px] text-[#FBBF24] text-right px-1 tabular-nums">
+                Totale %: {customPctSum}% (normalizzato automaticamente a 100%)
+              </div>
+            )}
           </div>
 
           {/* Deal / ICM Calculator */}
@@ -560,6 +606,19 @@ const TournamentPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ o
       >
         {selectedPlayer && (
           <div className="space-y-3">
+            {/* Invested summary */}
+            <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-black/25 border border-white/[0.06] text-xs">
+              <span className="text-[#94A8A1]">Totale investito</span>
+              <span className="font-extrabold tabular-nums text-[#E8BE67]">
+                {formatMoney(
+                  tournament.config.buyIn +
+                    selectedPlayer.rebuys * tournament.config.rebuyCost +
+                    (selectedPlayer.addon ? tournament.config.addonCost : 0),
+                  currency,
+                )}
+              </span>
+            </div>
+
             {/* Paid + Rebuys + Addon */}
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -586,7 +645,12 @@ const TournamentPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ o
 
             <div className="flex items-center justify-between p-3 rounded-2xl bg-[#182320] border border-white/[0.07]">
               <div>
-                <div className="text-xs font-bold">Rebuy effettuati</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold">Rebuy effettuati</span>
+                  {isPastRebuyLevel && (
+                    <Pill tone="amber">Oltre liv. {tournament.config.rebuyMaxLevel}</Pill>
+                  )}
+                </div>
                 <div className="text-[11px] text-[#94A8A1]">
                   {formatMoney(tournament.config.rebuyCost, currency)} cad.
                 </div>
@@ -613,6 +677,18 @@ const TournamentPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ o
                 </button>
               </div>
             </div>
+
+            {/* Editable player note */}
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#94A8A1] px-1">Note (es. deve pagarmi, pizza, ecc.)</span>
+              <input
+                type="text"
+                placeholder="Aggiungi una nota..."
+                value={selectedPlayer.notes ?? ''}
+                onChange={(e) => updatePlayerNotes(selectedPlayer.id, e.target.value)}
+                className="w-full bg-[#182320] border border-white/10 rounded-xl px-3 py-2 text-xs"
+              />
+            </label>
 
             {selectedPlayer.status === 'active' ? (
               !killerPickerOpen ? (
@@ -704,6 +780,7 @@ const TournamentPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ o
 // =========================================================================
 const CashPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ onToast }) => {
   const cashGame = usePokerStore((s) => s.cashGame);
+  const roster = usePokerStore((s) => s.roster);
   const chipSets = usePokerStore((s) => s.chipSets);
   const activeChipSetId = usePokerStore((s) => s.activeChipSetId);
   const currency = usePokerStore((s) => s.settings.currency);
@@ -716,12 +793,18 @@ const CashPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ onToast
   const archiveCurrentCashGame = usePokerStore((s) => s.archiveCurrentCashGame);
 
   const [newName, setNewName] = useState('');
+  const [rosterOpen, setRosterOpen] = useState(false);
+  const [customBuyInFor, setCustomBuyInFor] = useState<string | null>(null);
+  const [customBuyInValue, setCustomBuyInValue] = useState('');
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [counterPlayer, setCounterPlayer] = useState<CashPlayer | null>(null);
   const [chipCounts, setChipCounts] = useState<Record<string, number>>({});
   const [ratio, setRatio] = useState(0.01); // e.g. 100 fiches = 1€
 
   const activeChipSet = chipSets.find((c) => c.id === activeChipSetId) ?? chipSets[0];
   const summary = useMemo(() => computeCashSummary(cashGame.players), [cashGame.players]);
+  const existingCashNames = new Set(cashGame.players.map((p) => p.name.toLowerCase()));
+  const availableCashRoster = roster.filter((r) => !existingCashNames.has(r.name.toLowerCase()));
 
   const counterTotalChips = activeChipSet.denoms.reduce(
     (s, d) => s + (chipCounts[d.id] ?? 0) * d.value,
@@ -780,16 +863,40 @@ const CashPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ onToast
           className="flex-1 bg-[#182320] border border-white/[0.08] rounded-2xl px-3.5 py-2.5 text-sm"
         />
         <button
+          onClick={() => setRosterOpen((v) => !v)}
+          className="px-3 rounded-2xl bg-[#182320] border border-white/10 text-xs font-bold text-[#D1DFDA]"
+          title="Scegli dalla rubrica"
+        >
+          <UserPlus className="w-4 h-4 text-[#E8BE67]" />
+        </button>
+        <button
           onClick={() => {
             if (!newName.trim()) return;
             addCashPlayers([newName]);
             setNewName('');
           }}
-          className="px-4 rounded-2xl bg-[#10B981] text-[#051B14] font-bold text-xs flex items-center gap-1"
+          className="px-3.5 rounded-2xl bg-[#10B981] text-[#051B14] font-bold text-xs flex items-center gap-1"
         >
           <Plus className="w-4 h-4" /> Entra
         </button>
       </div>
+
+      {rosterOpen && availableCashRoster.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 bg-[#111917] border border-white/[0.07] rounded-2xl p-2.5">
+          {availableCashRoster.map((f) => (
+            <button
+              key={f.id}
+              onClick={() => {
+                addCashPlayers([f.name]);
+                onToast(`${f.name} entrato al tavolo`);
+              }}
+              className="px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/10 text-xs font-semibold text-[#D1DFDA] active:scale-95"
+            >
+              + {f.name}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Cash Players Cards */}
       <div className="space-y-2.5">
@@ -797,6 +904,7 @@ const CashPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ onToast
           const totalIn = getPlayerTotalBuyIn(p);
           const hasOut = typeof p.cashOut === 'number';
           const net = hasOut ? Math.round((p.cashOut! - totalIn) * 100) / 100 : null;
+          const isConfirmingDel = confirmRemoveId === p.id;
           return (
             <div key={p.id} className="card-glass rounded-2xl p-3 space-y-2.5">
               <div className="flex items-center gap-2.5">
@@ -814,18 +922,29 @@ const CashPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ onToast
                   </Pill>
                 )}
                 <button
-                  onClick={() => removeCashPlayer(p.id)}
-                  className="p-1.5 text-[#62756F] hover:text-[#EF4444]"
+                  onClick={() => {
+                    if (!isConfirmingDel) {
+                      setConfirmRemoveId(p.id);
+                      setTimeout(() => setConfirmRemoveId((cur) => (cur === p.id ? null : cur)), 2500);
+                      return;
+                    }
+                    removeCashPlayer(p.id);
+                    setConfirmRemoveId(null);
+                    onToast(`${p.name} rimosso`);
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition ${
+                    isConfirmingDel ? 'bg-[#EF4444] text-white' : 'p-1.5 text-[#62756F] hover:text-[#EF4444]'
+                  }`}
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  {isConfirmingDel ? 'Conferma?' : <Trash2 className="w-3.5 h-3.5" />}
                 </button>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   onClick={() => removeLastCashBuyIn(p.id)}
                   disabled={p.buyIns.length <= 1}
-                  className="w-9 h-9 rounded-xl bg-white/[0.06] flex items-center justify-center disabled:opacity-30"
+                  className="w-8 h-9 rounded-xl bg-white/[0.06] flex items-center justify-center disabled:opacity-30"
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </button>
@@ -834,9 +953,18 @@ const CashPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ onToast
                     addCashBuyIn(p.id);
                     onToast(`+${formatMoney(cashGame.defaultBuyIn, currency)} a ${p.name}`);
                   }}
-                  className="px-3 h-9 rounded-xl bg-[#E8BE67]/15 border border-[#E8BE67]/35 text-[#F2D186] text-xs font-bold shrink-0"
+                  className="px-2.5 h-9 rounded-xl bg-[#E8BE67]/15 border border-[#E8BE67]/35 text-[#F2D186] text-xs font-bold shrink-0"
                 >
                   +{formatMoney(cashGame.defaultBuyIn, currency)}
+                </button>
+                <button
+                  onClick={() => {
+                    setCustomBuyInFor(customBuyInFor === p.id ? null : p.id);
+                    setCustomBuyInValue('');
+                  }}
+                  className="px-2 h-9 rounded-xl bg-white/[0.06] text-[10px] font-bold text-[#94A8A1] shrink-0"
+                >
+                  +Altro
                 </button>
                 <div className="flex-1 flex items-center gap-1.5 justify-end">
                   <span className="text-[10px] text-[#94A8A1]">Out</span>
@@ -848,7 +976,7 @@ const CashPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ onToast
                       const val = e.target.value;
                       setCashOut(p.id, val === '' ? undefined : Math.max(0, Number(val)));
                     }}
-                    className="w-20 bg-black/30 border border-white/10 rounded-xl px-2 py-1.5 text-xs font-bold text-right tabular-nums"
+                    className="w-18 bg-black/30 border border-white/10 rounded-xl px-2 py-1.5 text-xs font-bold text-right tabular-nums"
                   />
                   <button
                     onClick={() => {
@@ -862,6 +990,32 @@ const CashPlayersView: React.FC<{ onToast: (msg: string) => void }> = ({ onToast
                   </button>
                 </div>
               </div>
+
+              {customBuyInFor === p.id && (
+                <div className="flex gap-2 pt-1">
+                  <input
+                    type="number"
+                    autoFocus
+                    placeholder={`Importo ricarica (${currency})`}
+                    value={customBuyInValue}
+                    onChange={(e) => setCustomBuyInValue(e.target.value)}
+                    className="flex-1 bg-black/35 border border-white/10 rounded-xl px-3 py-1.5 text-xs tabular-nums"
+                  />
+                  <button
+                    onClick={() => {
+                      const amt = Number(customBuyInValue);
+                      if (amt > 0) {
+                        addCashBuyIn(p.id, amt);
+                        onToast(`+${formatMoney(amt, currency)} a ${p.name}`);
+                      }
+                      setCustomBuyInFor(null);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#10B981] text-[#051B14] text-xs font-bold"
+                  >
+                    Aggiungi
+                  </button>
+                </div>
+              )}
             </div>
           );
         })}

@@ -13,6 +13,7 @@ import {
   PlusCircle,
   Trophy,
   RotateCcw,
+  Pencil,
 } from 'lucide-react';
 import {
   formatChipNumber,
@@ -22,7 +23,7 @@ import {
   getPlayableLevelNumber,
   getRemainingMs,
 } from '../engine/blinds';
-import { computePrizePool } from '../engine/payouts';
+import { computePrizePool, computeTotalChipsInPlay } from '../engine/payouts';
 import { computeBalanceRecommendation } from '../engine/seating';
 import { computeCashSummary } from '../engine/settlement';
 import { formatMoney } from '../engine/share';
@@ -32,17 +33,21 @@ import { Pill } from '../components/ui';
 interface TimerViewProps {
   now: number;
   onOpenStructure: () => void;
+  onOpenEditTournament: () => void;
   onOpenNewMatch: () => void;
   onNavigateTables: () => void;
   onNavigatePlayers: () => void;
+  onToast: (msg: string) => void;
 }
 
 export const TimerView: React.FC<TimerViewProps> = ({
   now,
   onOpenStructure,
+  onOpenEditTournament,
   onOpenNewMatch,
   onNavigateTables,
   onNavigatePlayers,
+  onToast,
 }) => {
   const mode = usePokerStore((s) => s.mode);
   const tournament = usePokerStore((s) => s.tournament);
@@ -54,16 +59,23 @@ export const TimerView: React.FC<TimerViewProps> = ({
   const prevLevel = usePokerStore((s) => s.prevLevel);
   const resetCurrentLevel = usePokerStore((s) => s.resetCurrentLevel);
   const startCashSessionTimer = usePokerStore((s) => s.startCashSessionTimer);
+  const resetCashSessionTimer = usePokerStore((s) => s.resetCashSessionTimer);
 
   const [cashElapsed, setCashElapsed] = useState(0);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
-    if (mode !== 'cash' || !cashGame.startedAt) {
-      setCashElapsed(0);
-      return;
-    }
-    setCashElapsed(Math.max(0, Date.now() - cashGame.startedAt));
-  }, [mode, cashGame.startedAt, now]);
+    if (!confirmReset) return;
+    const id = setTimeout(() => setConfirmReset(false), 2600);
+    return () => clearTimeout(id);
+  }, [confirmReset]);
+
+  useEffect(() => {
+    if (mode !== 'cash') return;
+    const base = cashGame.elapsedMs ?? 0;
+    const live = cashGame.startedAt ? Math.max(0, now - cashGame.startedAt) : 0;
+    setCashElapsed(base + live);
+  }, [mode, cashGame.startedAt, cashGame.elapsedMs, now]);
 
   if (mode === 'cash') {
     const summary = computeCashSummary(cashGame.players);
@@ -95,7 +107,7 @@ export const TimerView: React.FC<TimerViewProps> = ({
         </div>
 
         {/* Controls */}
-        <div className="flex justify-center gap-3">
+        <div className="flex justify-center gap-2.5">
           <button
             onClick={startCashSessionTimer}
             className={`px-7 py-3.5 rounded-2xl font-bold text-sm flex items-center gap-2 active:scale-95 transition ${
@@ -105,8 +117,20 @@ export const TimerView: React.FC<TimerViewProps> = ({
             }`}
           >
             {cashGame.startedAt ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-            {cashGame.startedAt ? 'Ferma Cronometro' : 'Avvia Sessione'}
+            {cashGame.startedAt ? 'Pausa' : cashElapsed > 0 ? 'Riprendi' : 'Avvia Sessione'}
           </button>
+          {(cashElapsed > 0 || cashGame.startedAt) && (
+            <button
+              onClick={() => {
+                resetCashSessionTimer();
+                onToast('Cronometro azzerato');
+              }}
+              aria-label="Azzera cronometro"
+              className="px-4 py-3.5 rounded-2xl bg-[#182320] border border-white/10 text-[#94A8A1] hover:text-white active:scale-95 transition"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         {/* 3 Metrics */}
@@ -159,9 +183,7 @@ export const TimerView: React.FC<TimerViewProps> = ({
 
   const activePlayers = tournament.players.filter((p) => p.status === 'active');
   const pool = computePrizePool(tournament.config, tournament.players);
-  const totalChipsInPlay =
-    pool.totalEntries * tournament.config.startingStack +
-    pool.totalAddons * tournament.config.addonChips;
+  const totalChipsInPlay = computeTotalChipsInPlay(tournament.config, tournament.players);
   const avgStack = activePlayers.length > 0 ? Math.round(totalChipsInPlay / activePlayers.length) : 0;
   const avgBB = !level.isBreak && level.bb > 0 ? Math.round(avgStack / level.bb) : null;
 
@@ -211,6 +233,17 @@ export const TimerView: React.FC<TimerViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* Tournament Title (tap to edit) */}
+      <div className="flex justify-center">
+        <button
+          onClick={onOpenEditTournament}
+          className="inline-flex items-center gap-1.5 text-sm font-bold text-[#D1DFDA] hover:text-white active:scale-95 transition max-w-full"
+        >
+          <span className="truncate">{tournament.config.title}</span>
+          <Pencil className="w-3 h-3 text-[#62756F] shrink-0" />
+        </button>
+      </div>
 
       {/* Level Badge */}
       <div className="flex items-center justify-center gap-2">
@@ -453,11 +486,23 @@ export const TimerView: React.FC<TimerViewProps> = ({
           Struttura
         </button>
         <button
-          onClick={resetCurrentLevel}
-          className="py-2.5 px-2 rounded-2xl bg-[#182320] border border-white/[0.07] text-[11px] font-bold text-[#D1DFDA] flex items-center justify-center gap-1.5 active:scale-95 transition"
+          onClick={() => {
+            if (!confirmReset) {
+              setConfirmReset(true);
+              return;
+            }
+            resetCurrentLevel();
+            setConfirmReset(false);
+            onToast('Livello riavviato');
+          }}
+          className={`py-2.5 px-2 rounded-2xl border text-[11px] font-bold flex items-center justify-center gap-1.5 active:scale-95 transition ${
+            confirmReset
+              ? 'bg-[#F59E0B]/20 border-[#F59E0B]/50 text-[#FDE68A]'
+              : 'bg-[#182320] border-white/[0.07] text-[#D1DFDA]'
+          }`}
         >
-          <RotateCcw className="w-3.5 h-3.5 text-[#94A8A1]" />
-          Reset liv.
+          <RotateCcw className={`w-3.5 h-3.5 ${confirmReset ? 'text-[#FBBF24]' : 'text-[#94A8A1]'}`} />
+          {confirmReset ? 'Conferma?' : 'Reset liv.'}
         </button>
         <button
           onClick={onOpenNewMatch}

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Monitor, Smartphone, Wifi, WifiOff, Copy, Terminal } from 'lucide-react';
+import { Monitor, Smartphone, Wifi, WifiOff, Copy, Terminal, Share2 } from 'lucide-react';
 import { BottomSheet, copyText } from './ui';
 import type { LiveServerInfo } from '../engine/liveSync';
 
@@ -10,19 +10,27 @@ interface QrModalProps {
   serverInfo: LiveServerInfo | null;
   onToast: (msg: string) => void;
   onEnterTvMode: () => void;
+  onCopySummary: () => void;
 }
 
-export const QrModal: React.FC<QrModalProps> = ({ open, onClose, serverInfo, onToast, onEnterTvMode }) => {
+export const QrModal: React.FC<QrModalProps> = ({
+  open,
+  onClose,
+  serverInfo,
+  onToast,
+  onEnterTvMode,
+  onCopySummary,
+}) => {
   const [target, setTarget] = useState<'live' | 'tv'>('live');
   const [svgMarkup, setSvgMarkup] = useState<string>('');
   const [selectedUrlIdx, setSelectedUrlIdx] = useState(0);
 
-  const baseUrl =
-    serverInfo?.urls?.[selectedUrlIdx] ??
-    (typeof window !== 'undefined'
-      ? `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, '')}`
-      : '');
-  const fullUrl = baseUrl ? `${baseUrl}/?view=${target}` : '';
+  const rootUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}${import.meta.env.BASE_URL}`
+      : '';
+  const lanBaseUrl = serverInfo?.urls?.[selectedUrlIdx] ?? '';
+  const fullUrl = serverInfo ? `${lanBaseUrl}/?view=${target}` : rootUrl;
 
   useEffect(() => {
     if (!open || !fullUrl) return;
@@ -47,8 +55,8 @@ export const QrModal: React.FC<QrModalProps> = ({ open, onClose, serverInfo, onT
     <BottomSheet
       open={open}
       onClose={onClose}
-      title="Condivisione Live & TV"
-      subtitle={serverInfo ? 'Server Wi-Fi locale attivo' : 'Modalità Offline / Standalone'}
+      title={serverInfo ? 'Condivisione Live & TV' : 'Condividi & Display TV'}
+      subtitle={serverInfo ? 'Server Wi-Fi locale attivo' : 'App standalone offline'}
     >
       <div className="space-y-4">
         {/* Status Banner */}
@@ -68,41 +76,42 @@ export const QrModal: React.FC<QrModalProps> = ({ open, onClose, serverInfo, onT
               </>
             ) : (
               <>
-                <span className="font-bold">Stai usando la modalità offline locale.</span> Tutto viene salvato sul tuo
-                telefono. Per sincronizzare in tempo reale con TV e amici sul Wi-Fi di casa, avvia il mini-server
-                locale.
+                <span className="font-bold">Modalità offline autonoma.</span> Fai inquadrare questo QR agli amici per
+                installare Fiches sui loro telefoni, oppure invia il riepilogo su WhatsApp.
               </>
             )}
           </div>
         </div>
 
-        {/* Target Switch */}
-        <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#182320]">
-          <button
-            onClick={() => setTarget('live')}
-            className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition ${
-              target === 'live' ? 'bg-[#10B981] text-[#051B14]' : 'text-[#94A8A1]'
-            }`}
-          >
-            <Smartphone className="w-4 h-4" />
-            Schermo Amici
-          </button>
-          <button
-            onClick={() => setTarget('tv')}
-            className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition ${
-              target === 'tv' ? 'bg-[#E8BE67] text-[#1D1606]' : 'text-[#94A8A1]'
-            }`}
-          >
-            <Monitor className="w-4 h-4" />
-            Display TV
-          </button>
-        </div>
+        {/* Target Switch only when live server is active */}
+        {serverInfo && (
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#182320]">
+            <button
+              onClick={() => setTarget('live')}
+              className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition ${
+                target === 'live' ? 'bg-[#10B981] text-[#051B14]' : 'text-[#94A8A1]'
+              }`}
+            >
+              <Smartphone className="w-4 h-4" />
+              Schermo Amici
+            </button>
+            <button
+              onClick={() => setTarget('tv')}
+              className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition ${
+                target === 'tv' ? 'bg-[#E8BE67] text-[#1D1606]' : 'text-[#94A8A1]'
+              }`}
+            >
+              <Monitor className="w-4 h-4" />
+              Display TV
+            </button>
+          </div>
+        )}
 
         {/* QR Code */}
         {svgMarkup && (
-          <div className="flex flex-col items-center gap-3 py-2">
+          <div className="flex flex-col items-center gap-3 py-1">
             <div
-              className="w-52 h-52 p-2.5 rounded-2xl bg-[#F4F7F5] shadow-xl [&>svg]:w-full [&>svg]:h-full"
+              className="w-48 h-48 p-2.5 rounded-2xl bg-[#F4F7F5] shadow-xl [&>svg]:w-full [&>svg]:h-full"
               dangerouslySetInnerHTML={{ __html: svgMarkup }}
             />
             {serverInfo && serverInfo.urls.length > 1 && (
@@ -135,32 +144,50 @@ export const QrModal: React.FC<QrModalProps> = ({ open, onClose, serverInfo, onT
           </div>
         )}
 
-        {/* Quick TV button */}
-        <button
-          onClick={() => {
-            onClose();
-            onEnterTvMode();
-          }}
-          className="w-full py-3.5 rounded-2xl bg-[#E8BE67] text-[#1D1606] font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition"
-        >
-          <Monitor className="w-4 h-4" />
-          Apri Display TV su questo dispositivo
-        </button>
+        {/* Quick Actions */}
+        <div className="grid grid-cols-1 gap-2">
+          <button
+            onClick={() => {
+              onClose();
+              onEnterTvMode();
+            }}
+            className="w-full py-3.5 rounded-2xl bg-[#E8BE67] text-[#1D1606] font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition"
+          >
+            <Monitor className="w-4 h-4" />
+            Apri Display TV su questo dispositivo
+          </button>
 
-        {/* How to start LAN live server */}
+          {!serverInfo && (
+            <button
+              onClick={() => {
+                onCopySummary();
+                onClose();
+              }}
+              className="w-full py-3 rounded-2xl bg-[#10B981] text-[#051B14] font-bold text-xs flex items-center justify-center gap-2 active:scale-[0.98] transition"
+            >
+              <Share2 className="w-4 h-4" />
+              Copia Riepilogo Partita (WhatsApp)
+            </button>
+          )}
+        </div>
+
+        {/* Collapsible LAN live server note */}
         {!serverInfo && (
-          <div className="rounded-2xl bg-[#0C1311] border border-white/[0.07] p-3.5 space-y-2">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#F4F7F5]">
+          <details className="rounded-2xl bg-[#0C1311] border border-white/[0.07] p-3.5">
+            <summary className="flex items-center gap-2 text-xs font-bold text-[#94A8A1] cursor-pointer list-none">
               <Terminal className="w-3.5 h-3.5 text-[#10B981]" />
-              Come attivare il Wi-Fi Live da Mac/PC
+              Opzionale: Sync live multi-telefono su Wi-Fi locale
+            </summary>
+            <div className="space-y-2 mt-2.5">
+              <p className="text-[11px] text-[#94A8A1] leading-relaxed">
+                Non serve per usare l&apos;app. Se vuoi sincronizzare più telefoni/TV dallo stesso Wi-Fi con un PC/Mac,
+                esegui nella cartella <code className="text-[#E8BE67]">fiches-poker</code>:
+              </p>
+              <code className="block text-xs bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-[#34D399] select-all">
+                npm run build:live
+              </code>
             </div>
-            <p className="text-[11px] text-[#94A8A1] leading-relaxed">
-              Esegui questo comando nel terminale della cartella <code className="text-[#E8BE67]">fiches-poker</code>:
-            </p>
-            <code className="block text-xs bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-[#34D399] select-all">
-              npm run build:live
-            </code>
-          </div>
+          </details>
         )}
       </div>
     </BottomSheet>

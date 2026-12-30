@@ -1,13 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Trophy, Banknote, Check } from 'lucide-react';
 import { BottomSheet } from './ui';
 import type {
   AppMode,
   BlindPreset,
   BountyMode,
+  CashGameState,
   Currency,
   FriendProfile,
   TournamentConfig,
+  TournamentState,
 } from '../engine/types';
 
 interface NewMatchSheetProps {
@@ -18,6 +20,8 @@ interface NewMatchSheetProps {
   presets: BlindPreset[];
   roster: FriendProfile[];
   currentConfig: TournamentConfig;
+  currentTournament: TournamentState;
+  currentCashGame: CashGameState;
   onCreateTournament: (opts: {
     config: TournamentConfig;
     preset: BlindPreset;
@@ -41,12 +45,14 @@ export const NewMatchSheet: React.FC<NewMatchSheetProps> = ({
   presets,
   roster,
   currentConfig,
+  currentTournament,
+  currentCashGame,
   onCreateTournament,
   onCreateCashGame,
   onArchivePrevious,
 }) => {
   const [matchType, setMatchType] = useState<AppMode>(mode);
-  const [archiveFirst, setArchiveFirst] = useState(true);
+  const [archiveFirst, setArchiveFirst] = useState(false);
 
   // Tournament state
   const [title, setTitle] = useState('Serata Poker');
@@ -70,6 +76,32 @@ export const NewMatchSheet: React.FC<NewMatchSheetProps> = ({
   // Shared player selection
   const [selectedFriends, setSelectedFriends] = useState<string[]>(roster.slice(0, 8).map((r) => r.name));
   const [extraNames, setExtraNames] = useState('');
+
+  // Reset form fields fresh whenever sheet opens
+  useEffect(() => {
+    if (!open) return;
+    setMatchType(mode);
+    setPresetId(currentTournament.presetId ?? presets[0]?.id ?? '');
+    setBuyIn(currentConfig.buyIn);
+    setRebuyAllowed(currentConfig.rebuyAllowed);
+    setRebuyCost(currentConfig.rebuyCost);
+    setAddonAllowed(currentConfig.addonAllowed);
+    setAddonCost(currentConfig.addonCost);
+    setBountyMode(currentConfig.bountyMode);
+    setBountyAmount(currentConfig.bountyAmount);
+    setHouseFee(currentConfig.houseFeePerBuyIn);
+    setMaxSeats(currentConfig.maxSeatsPerTable);
+    setBlindsLabel(currentCashGame.blindsLabel || `0,25${currency} / 0,50${currency}`);
+    setDefaultBuyIn(currentCashGame.defaultBuyIn || 25);
+    setSelectedFriends(roster.slice(0, Math.min(8, roster.length)).map((r) => r.name));
+    setExtraNames('');
+
+    const hasTournamentActivity =
+      currentTournament.players.some((p) => p.status === 'eliminated' || p.rebuys > 0 || p.addon);
+    const hasCashActivity =
+      currentCashGame.players.some((p) => typeof p.cashOut === 'number' || p.buyIns.length > 1);
+    setArchiveFirst(mode === 'tournament' ? hasTournamentActivity : hasCashActivity);
+  }, [open, mode, presets, roster, currentConfig, currentTournament, currentCashGame, currency]);
 
   const toggleFriend = (name: string) => {
     setSelectedFriends((prev) => (prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]));

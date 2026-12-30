@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyMoves,
   assignRandomSeats,
+  assignSequentialSeats,
   computeBalanceRecommendation,
   countTablePlayers,
   removePlayerFromTables,
@@ -84,5 +85,14 @@ describe('seating engine', () => {
     const finalTables = applyMoves(tables, rec!.moves);
     expect(finalTables.length).toBe(1);
     expect(countTablePlayers(finalTables[0])).toBe(9);
+  });
+
+  it.each([10, 20, 30])('assigns %i players sequentially across balanced tables', (n) => {
+    const players = makePlayers(n);
+    const tables = assignSequentialSeats(players.map((p) => p.id), 9);
+    expect(tables.length).toBe(Math.ceil(n / 9));
+    const counts = tables.map(countTablePlayers);
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(n);
+    expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
   });
 });

@@ -46,7 +46,8 @@ export const SpectatorView: React.FC<SpectatorViewProps> = ({ payload, connected
     tournament.config.customPayoutPercentages.length > 0
       ? tournament.config.customPayoutPercentages
       : suggestPayoutPercentages(pool.totalEntries, tournament.config.payoutPlacesOverride);
-  const payouts = calculatePayouts(pool.netPrizePool, pcts, 5);
+  const roundingStep = payload?.roundingStep ?? 5;
+  const payouts = calculatePayouts(pool.netPrizePool, pcts, roundingStep);
 
   const q = nameQuery.trim().toLowerCase();
   const matchedPlayers = q

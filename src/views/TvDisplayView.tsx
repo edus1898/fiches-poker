@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Coffee } from 'lucide-react';
+import { X, Coffee, Play, Pause, SkipBack, SkipForward, AlertTriangle } from 'lucide-react';
 import {
   formatChipNumber,
   formatClock,
@@ -8,25 +8,121 @@ import {
   getPlayableLevelNumber,
   getRemainingMs,
 } from '../engine/blinds';
-import { calculatePayouts, computePrizePool, suggestPayoutPercentages } from '../engine/payouts';
+import {
+  calculatePayouts,
+  computePrizePool,
+  computeTotalChipsInPlay,
+  suggestPayoutPercentages,
+} from '../engine/payouts';
+import { computeBalanceRecommendation, countTablePlayers } from '../engine/seating';
+import { computeCashSummary } from '../engine/settlement';
 import { formatMoney } from '../engine/share';
-import type { Currency, TournamentState } from '../engine/types';
+import type { AppMode, CashGameState, Currency, TournamentState } from '../engine/types';
 
 interface TvDisplayViewProps {
+  mode?: AppMode;
   tournament: TournamentState;
+  cashGame?: CashGameState;
   currency: Currency;
   roundingStep: number;
   now: number;
   onExit?: () => void;
+  onToggleClock?: () => void;
+  onPrevLevel?: () => void;
+  onNextLevel?: () => void;
 }
 
 export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
+  mode = 'tournament',
   tournament,
+  cashGame,
   currency,
   roundingStep,
   now,
   onExit,
+  onToggleClock,
+  onPrevLevel,
+  onNextLevel,
 }) => {
+  // ---------------- CASH GAME TV DISPLAY ----------------
+  if (mode === 'cash' && cashGame) {
+    const summary = computeCashSummary(cashGame.players);
+    const base = cashGame.elapsedMs ?? 0;
+    const live = cashGame.startedAt ? Math.max(0, now - cashGame.startedAt) : 0;
+    const totalSecs = Math.floor((base + live) / 1000);
+    const hh = String(Math.floor(totalSecs / 3600)).padStart(2, '0');
+    const mm = String(Math.floor((totalSecs % 3600) / 60)).padStart(2, '0');
+    const ss = String(totalSecs % 60).padStart(2, '0');
+    const sorted = [...summary.balances].sort((a, b) => b.totalBuyIn - a.totalBuyIn);
+
+    return (
+      <div className="fixed inset-0 z-50 felt-bg text-[#F4F7F5] flex flex-col justify-between p-5 sm:p-8 overflow-y-auto">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" className="w-9 h-9 rounded-xl" />
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-2xl font-extrabold truncate text-[#F7DC94]">{cashGame.title}</h1>
+              <div className="text-xs sm:text-sm text-[#94A8A1]">
+                Cash Game · Bui {cashGame.blindsLabel} · Buy-in {formatMoney(cashGame.defaultBuyIn, currency)}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="px-4 py-1.5 rounded-full text-xs sm:text-sm font-extrabold uppercase tracking-wider border bg-[#E8BE67]/20 border-[#E8BE67]/50 text-[#F7DC94]">
+              CASH LIVE
+            </div>
+            {onExit && (
+              <button
+                onClick={onExit}
+                aria-label="Esci da TV Mode"
+                className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center my-auto py-4">
+          <div className="lg:col-span-6 text-center space-y-3">
+            <div className="text-xs uppercase tracking-[0.2em] text-[#94A8A1] font-bold">
+              {cashGame.startedAt ? 'Sessione in corso' : 'Sessione in pausa'}
+            </div>
+            <div className="text-[clamp(3.6rem,14vw,8.5rem)] leading-none font-extrabold tracking-tight tabular-nums text-white">
+              {hh}:{mm}:{ss}
+            </div>
+            <div className="text-2xl sm:text-4xl font-extrabold text-[#E8BE67] tabular-nums">
+              Pot: {formatMoney(summary.totalBuyIn, currency)}
+            </div>
+            <div className="text-sm sm:text-lg text-[#94A8A1]">
+              Bui <span className="text-white font-bold">{cashGame.blindsLabel}</span> · {cashGame.players.length} giocatori
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 card-gold rounded-3xl p-5 space-y-2.5">
+            <div className="text-xs uppercase tracking-wider text-[#F2D186] font-bold">Buy-in al Tavolo</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {sorted.map((b) => (
+                <div key={b.playerId} className="flex items-center justify-between bg-black/30 rounded-xl px-3.5 py-2.5">
+                  <span className="text-sm font-bold truncate">{b.name}</span>
+                  <span className="text-sm font-extrabold tabular-nums text-[#F7DC94]">
+                    {formatMoney(b.totalBuyIn, currency)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-xs text-[#62756F]">
+          <span>{cashGame.startedAt ? '● LIVE' : '❚❚ IN PAUSA'}</span>
+          <span>Fiches — Live Poker</span>
+        </div>
+      </div>
+    );
+  }
+
+  // ---------------- TOURNAMENT TV DISPLAY ----------------
   const level = tournament.levels[tournament.clock.levelIndex] ?? tournament.levels[0];
   const remainingMs = getRemainingMs(tournament.clock, now);
   const totalMs = Math.max(1000, level.durationMinutes * 60000);
@@ -37,11 +133,15 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
 
   const activePlayers = tournament.players.filter((p) => p.status === 'active');
   const pool = computePrizePool(tournament.config, tournament.players);
-  const totalChips =
-    pool.totalEntries * tournament.config.startingStack +
-    pool.totalAddons * tournament.config.addonChips;
+  const totalChips = computeTotalChipsInPlay(tournament.config, tournament.players);
   const avgStack = activePlayers.length > 0 ? Math.round(totalChips / activePlayers.length) : 0;
   const avgBB = !level.isBreak && level.bb > 0 ? Math.round(avgStack / level.bb) : null;
+
+  const balanceRec = computeBalanceRecommendation(
+    tournament.tables,
+    tournament.players,
+    tournament.config.maxSeatsPerTable,
+  );
 
   const payoutPcts =
     tournament.config.customPayoutPercentages.length > 0
@@ -167,6 +267,37 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
               {nextPlayable.ante > 0 ? ` (${formatChipNumber(nextPlayable.ante)})` : ''}
             </div>
           )}
+
+          {/* Host Discrete Controls */}
+          {onToggleClock && (
+            <div className="flex items-center justify-center gap-3 pt-2">
+              <button
+                onClick={onPrevLevel}
+                disabled={tournament.clock.levelIndex <= 0}
+                className="p-2.5 rounded-full bg-white/10 text-white disabled:opacity-30 active:scale-95 transition"
+                aria-label="Livello precedente"
+              >
+                <SkipBack className="w-4 h-4" />
+              </button>
+              <button
+                onClick={onToggleClock}
+                className={`px-5 py-2.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition ${
+                  tournament.clock.isRunning ? 'bg-[#E8BE67] text-[#1D1606]' : 'bg-[#10B981] text-[#051B14]'
+                }`}
+              >
+                {tournament.clock.isRunning ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
+                {tournament.clock.isRunning ? 'PAUSA' : 'AVVIA'}
+              </button>
+              <button
+                onClick={onNextLevel}
+                disabled={tournament.clock.levelIndex >= tournament.levels.length - 1}
+                className="p-2.5 rounded-full bg-white/10 text-white disabled:opacity-30 active:scale-95 transition"
+                aria-label="Livello successivo"
+              >
+                <SkipForward className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Right Payouts */}
@@ -195,10 +326,25 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
         </div>
       </div>
 
-      {/* Footer */}
-      <div className="flex items-center justify-between text-xs text-[#62756F]">
-        <span>{tournament.clock.isRunning ? '● LIVE' : '❚❚ IN PAUSA'}</span>
-        <span>Fiches — Live Poker</span>
+      {/* Footer with table status */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#94A8A1]">
+        <div className="flex items-center gap-3">
+          <span className={tournament.clock.isRunning ? 'text-[#34D399] font-bold' : 'text-[#62756F]'}>
+            {tournament.clock.isRunning ? '● LIVE' : '❚❚ IN PAUSA'}
+          </span>
+          <span className="tabular-nums text-[#C8D6D1]">
+            {tournament.tables.map((tb) => `T${tb.tableNumber}: ${countTablePlayers(tb)}`).join(' · ')}
+          </span>
+          {balanceRec && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F59E0B]/20 text-[#FDE68A] font-bold">
+              <AlertTriangle className="w-3 h-3" />
+              {balanceRec.type === 'break_table'
+                ? `Chiudi T${balanceRec.sourceTableNumber}`
+                : 'Bilancia tavoli'}
+            </span>
+          )}
+        </div>
+        <span className="text-[#62756F]">Fiches — Live Poker</span>
       </div>
     </div>
   );

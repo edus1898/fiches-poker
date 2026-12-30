@@ -31,6 +31,15 @@
   button, a, select, input, textarea {
     touch-action: manipulation;
   }
+
+  /* Prevent iOS Safari from auto-zooming small form inputs on focus */
+  @media (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px;
+    }
+  }
 }
 
 .tabular-nums {
