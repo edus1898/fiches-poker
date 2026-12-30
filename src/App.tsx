@@ -14,7 +14,16 @@ import {
 import { getPlayableLevelNumber, getRemainingMs } from './engine/blinds';
 import { computeBalanceRecommendation } from './engine/seating';
 import { buildCashWhatsAppSummary, buildTournamentWhatsAppSummary } from './engine/share';
-import { fetchLiveState, probeLiveServer, pushLiveState, subscribeLiveEvents, type LiveServerInfo } from './engine/liveSync';
+import {
+  fetchLiveState,
+  normalizeRoomCode,
+  probeLiveServer,
+  pushCloudRoomState,
+  pushLiveState,
+  subscribeCloudRoom,
+  subscribeLiveEvents,
+  type LiveServerInfo,
+} from './engine/liveSync';
 import { usePokerStore } from './store/usePokerStore';
 import { t } from './i18n';
 import { TimerView } from './views/TimerView';
@@ -39,8 +48,14 @@ function getUrlViewParam(): 'host' | 'tv' | 'live' {
   return 'host';
 }
 
+function getUrlRoomParam(): string {
+  if (typeof window === 'undefined') return '';
+  return normalizeRoomCode(new URLSearchParams(window.location.search).get('room') ?? '');
+}
+
 export default function App() {
   const viewParam = getUrlViewParam();
+  const [joinedRoomCode, setJoinedRoomCode] = useState<string>(() => getUrlRoomParam());
 
   const mode = usePokerStore((s) => s.mode);
   const tournament = usePokerStore((s) => s.tournament);
@@ -49,8 +64,11 @@ export default function App() {
   const blindPresets = usePokerStore((s) => s.blindPresets);
   const roster = usePokerStore((s) => s.roster);
   const settings = usePokerStore((s) => s.settings);
+  const cloudRoom = usePokerStore((s) => s.cloudRoom);
 
   const setMode = usePokerStore((s) => s.setMode);
+  const setCloudRoomActive = usePokerStore((s) => s.setCloudRoomActive);
+  const regenerateCloudRoom = usePokerStore((s) => s.regenerateCloudRoom);
   const undoTournament = usePokerStore((s) => s.undoTournament);
   const toggleClock = usePokerStore((s) => s.toggleClock);
   const nextLevel = usePokerStore((s) => s.nextLevel);
@@ -75,10 +93,12 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
-  // Live Wi-Fi sync state
+  // Live sync state (Cloudflare Durable Objects OR local Wi-Fi LAN)
   const [serverInfo, setServerInfo] = useState<LiveServerInfo | null>(null);
   const [remotePayload, setRemotePayload] = useState<LiveSyncPayload | null>(null);
-  const [sseConnected, setSseConnected] = useState(false);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [viewerCount, setViewerCount] = useState(0);
+  const [cloudSyncOk, setCloudSyncOk] = useState(false);
 
   const lastWarnKeyRef = useRef<string>('');
   const lastTickSecRef = useRef<number>(-1);
@@ -213,13 +233,13 @@ export default function App() {
     }
   }, [now, viewParam, mode, tournament, settings, nextLevel]);
 
-  // Probe optional local Wi-Fi companion server
+  // Probe optional backend (Cloudflare Worker OR local Wi-Fi server)
   useEffect(() => {
     let active = true;
     probeLiveServer().then((info) => {
       if (!active || !info) return;
       setServerInfo(info);
-      if (viewParam === 'live' || viewParam === 'tv') {
+      if ((viewParam === 'live' || viewParam === 'tv') && !info.cloud) {
         fetchLiveState().then((data) => {
           if (active && data) setRemotePayload(data);
         });
@@ -230,32 +250,94 @@ export default function App() {
     };
   }, [viewParam]);
 
-  // Host pushes live state changes automatically when LAN server is detected
+  // Host pushes live state changes automatically (Cloud room OR legacy LAN server)
   useEffect(() => {
     if (viewParam !== 'host' || !serverInfo) return;
+    if (serverInfo.cloud) {
+      if (!cloudRoom.active) return;
+      const timer = setTimeout(() => {
+        pushCloudRoomState(cloudRoom.code, cloudRoom.hostToken, getLivePayload()).then((res) => {
+          if (res.conflict) {
+            setCloudSyncOk(false);
+            regenerateCloudRoom();
+            showToast('Codice già in uso: rigenerato nuovo codice');
+            return;
+          }
+          setCloudSyncOk(res.ok);
+          if (typeof res.viewers === 'number') setViewerCount(res.viewers);
+        });
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+
     const timer = setTimeout(() => {
       pushLiveState(getLivePayload());
     }, 150);
     return () => clearTimeout(timer);
-  }, [viewParam, serverInfo, mode, tournament, cashGame, settings.currency, settings.language, getLivePayload]);
+  }, [
+    viewParam,
+    serverInfo,
+    cloudRoom.active,
+    cloudRoom.code,
+    cloudRoom.hostToken,
+    mode,
+    tournament,
+    cashGame,
+    settings.currency,
+    settings.language,
+    settings.roundingStep,
+    getLivePayload,
+    regenerateCloudRoom,
+  ]);
 
-  // Spectator & TV subscribe to SSE when LAN server is active
+  // Spectator & TV subscribe via WebSocket (Cloudflare) or SSE (legacy LAN)
   useEffect(() => {
     if ((viewParam !== 'live' && viewParam !== 'tv') || !serverInfo) return;
+    if (serverInfo.cloud) {
+      if (!joinedRoomCode) return;
+      return subscribeCloudRoom(
+        joinedRoomCode,
+        (payload) => setRemotePayload(payload),
+        (connected) => setLiveConnected(connected),
+        (count) => setViewerCount(count),
+      );
+    }
     return subscribeLiveEvents(
       (payload) => setRemotePayload(payload),
-      (connected) => setSseConnected(connected),
+      (connected) => setLiveConnected(connected),
     );
-  }, [viewParam, serverInfo]);
+  }, [viewParam, serverInfo, joinedRoomCode]);
+
+  const handleSubmitRoomCode = (code: string) => {
+    const clean = normalizeRoomCode(code);
+    if (clean.length < 4) return;
+    setJoinedRoomCode(clean);
+    if (typeof window !== 'undefined') {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set('room', clean);
+      window.history.replaceState({}, '', nextUrl.toString());
+    }
+  };
 
   // ---------------- Dedicated Spectator View ----------------
   if (viewParam === 'live') {
-    const payload = remotePayload ?? getLivePayload();
-    return <SpectatorView payload={payload} connected={sseConnected || !serverInfo} now={now} />;
+    const needsRoom = Boolean(serverInfo?.cloud && !joinedRoomCode);
+    const payload = serverInfo?.cloud ? remotePayload : remotePayload ?? getLivePayload();
+    return (
+      <SpectatorView
+        payload={payload}
+        connected={liveConnected || !serverInfo}
+        now={now}
+        roomCode={joinedRoomCode || undefined}
+        needsRoomCode={needsRoom}
+        onSubmitRoomCode={handleSubmitRoomCode}
+      />
+    );
   }
 
   // ---------------- Dedicated TV View (URL ?view=tv) ----------------
   if (viewParam === 'tv') {
+    const needsRoom = Boolean(serverInfo?.cloud && !joinedRoomCode);
     const activeMode = remotePayload?.mode ?? mode;
     const activeTournament = remotePayload?.tournament ?? tournament;
     const activeCash = remotePayload?.cashGame ?? cashGame;
@@ -269,6 +351,10 @@ export default function App() {
         currency={activeCurrency}
         roundingStep={activeRounding}
         now={now}
+        roomCode={joinedRoomCode || undefined}
+        connected={serverInfo?.cloud ? liveConnected : undefined}
+        needsRoomCode={needsRoom}
+        onSubmitRoomCode={handleSubmitRoomCode}
       />
     );
   }
@@ -351,13 +437,16 @@ export default function App() {
             <button
               onClick={() => setQrOpen(true)}
               aria-label="Condividi QR Live"
-              className={`p-2 rounded-xl border active:scale-95 transition ${
-                serverInfo
+              className={`relative p-2 rounded-xl border active:scale-95 transition ${
+                serverInfo && (!serverInfo.cloud || cloudRoom.active)
                   ? 'bg-[#10B981]/20 border-[#10B981]/40 text-[#34D399]'
                   : 'bg-white/[0.07] border-transparent text-[#D1DFDA]'
               }`}
             >
               <QrCode className="w-4 h-4" />
+              {serverInfo?.cloud && cloudRoom.active && (
+                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#34D399] ring-2 ring-[#090D0C]" />
+              )}
             </button>
           </div>
         </div>
@@ -492,6 +581,18 @@ export default function App() {
         open={qrOpen}
         onClose={() => setQrOpen(false)}
         serverInfo={serverInfo}
+        cloudRoom={cloudRoom}
+        viewerCount={viewerCount}
+        cloudSyncOk={cloudSyncOk}
+        onToggleCloudRoom={(active) => {
+          setCloudRoomActive(active);
+          showToast(active ? `Stanza ${cloudRoom.code} attiva!` : 'Live sync disattivato');
+        }}
+        onRegenerateCloudRoom={() => {
+          regenerateCloudRoom();
+          setCloudSyncOk(false);
+          setViewerCount(0);
+        }}
         onToast={showToast}
         onEnterTvMode={() => setTvOverlay(true)}
         onCopySummary={async () => {

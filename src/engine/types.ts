@@ -221,6 +221,12 @@ export interface AppSettings {
   roundingStep: number;
 }
 
+export interface CloudRoomConfig {
+  code: string;
+  hostToken: string;
+  active: boolean;
+}
+
 export interface LiveSyncPayload {
   updatedAt: number;
   mode: AppMode;

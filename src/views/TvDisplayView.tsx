@@ -1,5 +1,5 @@
-import React from 'react';
-import { X, Coffee, Play, Pause, SkipBack, SkipForward, AlertTriangle } from 'lucide-react';
+import React, { useState } from 'react';
+import { X, Coffee, Play, Pause, SkipBack, SkipForward, AlertTriangle, ArrowRight } from 'lucide-react';
 import {
   formatChipNumber,
   formatClock,
@@ -17,6 +17,7 @@ import {
 import { computeBalanceRecommendation, countTablePlayers } from '../engine/seating';
 import { computeCashSummary } from '../engine/settlement';
 import { formatMoney } from '../engine/share';
+import { normalizeRoomCode } from '../engine/liveSync';
 import type { AppMode, CashGameState, Currency, TournamentState } from '../engine/types';
 
 interface TvDisplayViewProps {
@@ -26,6 +27,10 @@ interface TvDisplayViewProps {
   currency: Currency;
   roundingStep: number;
   now: number;
+  roomCode?: string;
+  connected?: boolean;
+  needsRoomCode?: boolean;
+  onSubmitRoomCode?: (code: string) => void;
   onExit?: () => void;
   onToggleClock?: () => void;
   onPrevLevel?: () => void;
@@ -39,11 +44,50 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
   currency,
   roundingStep,
   now,
+  roomCode,
+  connected,
+  needsRoomCode = false,
+  onSubmitRoomCode,
   onExit,
   onToggleClock,
   onPrevLevel,
   onNextLevel,
 }) => {
+  const [codeInput, setCodeInput] = useState('');
+
+  if (needsRoomCode) {
+    return (
+      <div className="fixed inset-0 z-50 felt-bg text-[#F4F7F5] flex flex-col items-center justify-center p-6">
+        <div className="w-full max-w-sm card-glass rounded-3xl p-7 text-center space-y-5">
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" className="w-16 h-16 rounded-2xl mx-auto" />
+          <div>
+            <h1 className="text-2xl font-extrabold text-[#F7DC94]">Fiches Display TV</h1>
+            <p className="text-sm text-[#94A8A1] mt-1">
+              Inserisci il codice stanza mostrato sul telefono dell&apos;host.
+            </p>
+          </div>
+          <input
+            type="text"
+            autoCapitalize="characters"
+            placeholder="ES. K7M9PX"
+            value={codeInput}
+            onChange={(e) => setCodeInput(normalizeRoomCode(e.target.value))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && codeInput.length >= 4) onSubmitRoomCode?.(codeInput);
+            }}
+            className="w-full bg-black/40 border border-white/15 rounded-2xl px-4 py-3.5 text-center text-2xl font-black tracking-[0.22em] uppercase text-[#F7DC94]"
+          />
+          <button
+            onClick={() => codeInput.length >= 4 && onSubmitRoomCode?.(codeInput)}
+            disabled={codeInput.length < 4}
+            className="w-full py-3.5 rounded-2xl bg-[#E8BE67] text-[#1D1606] font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-40"
+          >
+            Collega TV <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
   // ---------------- CASH GAME TV DISPLAY ----------------
   if (mode === 'cash' && cashGame) {
     const summary = computeCashSummary(cashGame.players);
@@ -344,7 +388,9 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
             </span>
           )}
         </div>
-        <span className="text-[#62756F]">Fiches — Live Poker</span>
+        <span className="text-[#62756F]">
+          {roomCode ? `Stanza ${roomCode}${connected === false ? ' (riconnessione...)' : ''} · ` : ''}Fiches — Live Poker
+        </span>
       </div>
     </div>
   );

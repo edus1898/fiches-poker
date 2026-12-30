@@ -13,24 +13,19 @@ App mobile **offline-first (PWA)** per gestire tornei di poker live (da 5 a 30+ 
 - **Lega & Storico**: classifica stagionale (punti, vittorie, netto, taglie), storico serate, backup/ripristino JSON.
 - **Display TV & Wi-Fi Live QR**: vista a schermo intero leggibile da tutta la stanza (`?view=tv`) e vista spettatore per gli amici (`?view=live`) per trovare il proprio tavolo.
 
-## Come installarla su iPhone e Android (funziona offline)
+## Link sempre online (Cloudflare Workers — zero Mac mini!)
 
-### Opzione A — Subito sul Wi-Fi di casa (dal tuo Mac/PC)
+Apri e installa direttamente da:
+**https://fiches-poker.edus1898.workers.dev**
+
+- **Offline-first PWA:** funziona anche senza internet dopo la prima apertura (iPhone: *Condividi → Aggiungi alla schermata Home* · Android: *⋮ → Installa app*).
+- **Stanza Live Cloud 24/7:** premi l'icona **QR** in alto a destra e tocca **Attiva** — ottieni un codice stanza (es. `K7M9PX`) e i QR per **Schermo Amici** e **Display TV** sincronizzati in tempo reale via WebSocket (Cloudflare Durable Objects + SQLite) anche su 4G/5G e col telefono dell'host bloccato.
+
+## Sviluppo & Test Locale
 ```bash
 cd /Users/edoardo/Downloads/fiches-poker
-npm run build:live
-```
-Il terminale ti stamperà gli indirizzi Wi-Fi locali (`http://192.168.x.x:3000`):
-1. Apri l'indirizzo sul tuo **iPhone** (Safari) o **Android** (Chrome) collegato allo stesso Wi-Fi.
-2. Premi **Condividi → Aggiungi alla schermata Home** (iOS) o **⋮ → Installa app** (Android).
-3. Premi l'icona **QR** in alto a destra dentro l'app per far inquadrare la vista **Amici** o **TV**.
-
-### Opzione B — URL sempre disponibile (es. Vercel / Netlify / GitHub Pages)
-La cartella `dist/` generata da `npm run build` è un'app statica PWA completa: basta caricarla su Vercel o Netlify (gratuito) e aprirla una volta su iPhone/Android per usarla ovunque anche **senza connessione internet**.
-
-## Sviluppo & Test
-```bash
 npm run dev      # Sviluppo locale
 npm test         # Suite test motori (bui, tavoli, fiches, premi/ICM, cash settlement)
 npm run build    # Type-check + build PWA offline in dist/
+npm run build:live  # Opzionale: server Wi-Fi locale LAN (server/live-server.mjs)
 ```

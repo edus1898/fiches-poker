@@ -14,6 +14,7 @@ import {
 } from '../engine/seating';
 import { computeCashSummary } from '../engine/settlement';
 import { buildCashWhatsAppSummary, buildTournamentWhatsAppSummary } from '../engine/share';
+import { generateHostToken, generateRoomCode } from '../engine/liveSync';
 import type {
   AppMode,
   AppSettings,
@@ -21,6 +22,7 @@ import type {
   BlindPreset,
   CashGameState,
   ChipSet,
+  CloudRoomConfig,
   Currency,
   FriendProfile,
   LiveSyncPayload,
@@ -136,10 +138,13 @@ interface PokerStoreState {
   roster: FriendProfile[];
   history: MatchHistoryEntry[];
   settings: AppSettings;
+  cloudRoom: CloudRoomConfig;
 
   // Global actions
   setMode: (mode: AppMode) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
+  setCloudRoomActive: (active: boolean) => void;
+  regenerateCloudRoom: () => void;
   undoTournament: () => void;
   getLivePayload: () => LiveSyncPayload;
 
@@ -268,10 +273,29 @@ export const usePokerStore = create<PokerStoreState>()(
           wakeLockEnabled: true,
           roundingStep: 5,
         },
+        cloudRoom: {
+          code: generateRoomCode(6),
+          hostToken: generateHostToken(),
+          active: false,
+        },
 
         setMode: (mode) => set({ mode }),
 
         updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
+
+        setCloudRoomActive: (active) =>
+          set((s) => ({
+            cloudRoom: { ...s.cloudRoom, active },
+          })),
+
+        regenerateCloudRoom: () =>
+          set((s) => ({
+            cloudRoom: {
+              code: generateRoomCode(6),
+              hostToken: generateHostToken(),
+              active: s.cloudRoom.active,
+            },
+          })),
 
         undoTournament: () =>
           set((s) => {
@@ -1164,6 +1188,7 @@ export const usePokerStore = create<PokerStoreState>()(
         roster: s.roster,
         history: s.history,
         settings: s.settings,
+        cloudRoom: s.cloudRoom,
       }),
     },
   ),
